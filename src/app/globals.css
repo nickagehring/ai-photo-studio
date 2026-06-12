@@ -1,26 +1,51 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-wire-bg: var(--wire-bg);
+  --color-wire-muted: var(--wire-muted);
+  --color-wire-border: var(--wire-border);
+  --color-wire-text: var(--wire-text);
+  --color-wire-subtle: var(--wire-subtle);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+:root {
+  --wire-bg: #ffffff;
+  --wire-muted: #f4f4f5;
+  --wire-border: #d4d4d4;
+  --wire-text: #171717;
+  --wire-subtle: #525252;
+  --wire-accent: #7c3aed;
+  --wire-accent-soft: #ede9fe;
+  --wire-accent-text: #5b21b6;
+  --wire-active-border: #7c3aed;
+  --wire-active-bg: #f5f3ff;
+
+  --background: #ffffff;
+  --foreground: #171717;
+  --muted: #f4f4f5;
+  --muted-foreground: #525252;
+  --border: #d4d4d4;
+}
+
+@layer base {
+  html {
+    @apply bg-background font-sans text-foreground;
+  }
+  body {
+    @apply min-h-full bg-background text-foreground antialiased;
+    font-family: system-ui, -apple-system, sans-serif;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@utility wire-active {
+  border-color: var(--wire-active-border);
+  background-color: var(--wire-active-bg);
+  color: var(--wire-accent-text);
 }
