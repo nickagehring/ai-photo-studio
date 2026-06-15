@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DrawOverlay, type DrawStrokeTarget } from "@/components/studio/DrawOverlay";
+import { EraserLayerOverlay } from "@/components/studio/EraserLayerOverlay";
 import {
   CropOverlay,
   normalizeCropRectForApply,
@@ -39,6 +41,13 @@ import {
   type SelectionMask,
   type StudioSelectionSettings,
 } from "@/lib/studioSelectionModel";
+import type { StudioDrawSettings } from "@/lib/studioDrawModel";
+import {
+  drawToolLabel,
+  isPaintDrawToolId,
+  type StudioDrawToolId,
+} from "@/lib/studioDrawTools";
+import type { WorldPoint } from "@/lib/studioDrawOps";
 import {
   isSelectionToolId,
   selectionToolLabel,
@@ -62,10 +71,21 @@ export function ImagePanel({
   selectionMask,
   selectionImageData,
   selectionSettings,
+  drawSettings,
+  cloneSourcePoint = null,
+  cloneCompositeDataUrl = null,
+  generativeFillBusy = false,
+  generativeFillError = null,
   selectionBusy = false,
   selectionActionError,
   onSelectionMaskChange,
   onSelectionDraggingChange,
+  onDrawStrokeStart,
+  onDrawStrokeCommit,
+  onCompositeDrawCommit,
+  onCloneSourceSet,
+  onEraseLayerAtPoint,
+  onGenerativeFill,
   onDeselect,
   onSelectSubject,
   onCropToSelection,
@@ -99,10 +119,21 @@ export function ImagePanel({
   selectionMask?: SelectionMask | null;
   selectionImageData?: ImageData | null;
   selectionSettings?: StudioSelectionSettings;
+  drawSettings?: StudioDrawSettings;
+  cloneSourcePoint?: WorldPoint | null;
+  cloneCompositeDataUrl?: string | null;
+  generativeFillBusy?: boolean;
+  generativeFillError?: string | null;
   selectionBusy?: boolean;
   selectionActionError?: string | null;
   onSelectionMaskChange?: (mask: SelectionMask) => void;
   onSelectionDraggingChange?: (dragging: boolean) => void;
+  onDrawStrokeStart?: () => DrawStrokeTarget | null | Promise<DrawStrokeTarget | null>;
+  onDrawStrokeCommit?: (layerId: string, dataUrl: string) => void;
+  onCompositeDrawCommit?: (dataUrl: string) => void;
+  onCloneSourceSet?: (point: WorldPoint) => void;
+  onEraseLayerAtPoint?: (worldX: number, worldY: number) => void;
+  onGenerativeFill?: () => void;
   onDeselect?: () => void;
   onSelectSubject?: () => void;
   onCropToSelection?: () => void;
@@ -138,6 +169,7 @@ export function ImagePanel({
   const [cropBusy, setCropBusy] = useState(false);
   const [cropError, setCropError] = useState<string | null>(null);
   const [selectionDragging, setSelectionDragging] = useState(false);
+  const [drawDragging, setDrawDragging] = useState(false);
   const [layerMoveDragging, setLayerMoveDragging] = useState(false);
   const shouldCenterOnLoadRef = useRef(true);
   const initialViewRef = useRef<StudioImageViewState | null>(null);
@@ -156,14 +188,44 @@ export function ImagePanel({
   const selectionMode =
     Boolean(selectionToolId && image?.dataUrl && selectionImageData) &&
     !layerLocked;
+  const displayDataUrl = previewDataUrl ?? image?.dataUrl;
+  const useLayerStackDisplay =
+    !previewDataUrl && layers.length > 0 && Object.keys(layerContents).length > 0;
   const moveLayerMode =
     isMoveLayerToolId(activeToolId ?? null) &&
     activeLayerMovable &&
     Boolean(activeLayerContent) &&
     !layerLocked;
-  const displayDataUrl = previewDataUrl ?? image?.dataUrl;
-  const useLayerStackDisplay =
-    !previewDataUrl && layers.length > 0 && Object.keys(layerContents).length > 0;
+  const drawToolId =
+    activeToolId === "brush" ||
+    activeToolId === "eraser" ||
+    activeToolId === "clone-stamp" ||
+    activeToolId === "spot-heal" ||
+    activeToolId === "remove" ||
+    activeToolId === "generative-fill"
+      ? (activeToolId as StudioDrawToolId)
+      : null;
+  const eraserPixelMode =
+    drawToolId === "eraser" && Boolean(drawSettings?.eraserPixelMode);
+  const eraserLayerMode =
+    drawToolId === "eraser" &&
+    !eraserPixelMode &&
+    Boolean(image?.dataUrl) &&
+    !layerLocked &&
+    useLayerStackDisplay;
+  const drawPaintMode =
+    isPaintDrawToolId(drawToolId) &&
+    !(drawToolId === "eraser" && !eraserPixelMode) &&
+    Boolean(image?.dataUrl) &&
+    !layerLocked &&
+    useLayerStackDisplay;
+  const generativeFillMode =
+    drawToolId === "generative-fill" &&
+    Boolean(image?.dataUrl) &&
+    !layerLocked &&
+    useLayerStackDisplay;
+  const generativeFillReady =
+    generativeFillMode && hasSelection(selectionMask);
   const hiddenLayerId =
     moveLayerMode && activeLayerId ? activeLayerId : null;
 
@@ -181,7 +243,8 @@ export function ImagePanel({
       wheelRootRef,
       mountKey: image?.id ?? null,
       devicePixelRatio,
-      interactionEnabled: !cropMode && !selectionDragging && !layerMoveDragging,
+      interactionEnabled:
+        !cropMode && !selectionDragging && !layerMoveDragging && !drawDragging,
       initialZoom: savedView?.zoom,
     }
   );
@@ -224,6 +287,7 @@ export function ImagePanel({
         cropMode ||
         adjustmentMode ||
         selectionDragging ||
+        drawDragging ||
         layerMoveDragging ||
         !useLayerStackDisplay
       ) {
@@ -546,6 +610,12 @@ export function ImagePanel({
       if (moveLayerMode) {
         event.preventDefault();
         onClearTool?.();
+        return;
+      }
+
+      if (drawPaintMode || eraserLayerMode || generativeFillMode) {
+        event.preventDefault();
+        onClearTool?.();
       }
     };
 
@@ -553,6 +623,9 @@ export function ImagePanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     adjustmentMode,
+    drawPaintMode,
+    eraserLayerMode,
+    generativeFillMode,
     cancelAdjustment,
     cancelCrop,
     cropMode,
@@ -692,6 +765,41 @@ export function ImagePanel({
                       onNaturalSize={handleNaturalSize}
                     />
                   )}
+                  {eraserLayerMode && onEraseLayerAtPoint ? (
+                    <EraserLayerOverlay
+                      interactive={eraserLayerMode}
+                      renderScale={displaySize.renderScale}
+                      worldWidth={worldSize.width}
+                      worldHeight={worldSize.height}
+                      onEraseLayerAtPoint={onEraseLayerAtPoint}
+                    />
+                  ) : null}
+                  {drawPaintMode &&
+                  drawSettings &&
+                  drawToolId &&
+                  isPaintDrawToolId(drawToolId) &&
+                  onDrawStrokeStart &&
+                  onDrawStrokeCommit &&
+                  onCompositeDrawCommit ? (
+                    <DrawOverlay
+                      interactive={drawPaintMode}
+                      toolId={drawToolId}
+                      worldWidth={worldSize.width}
+                      worldHeight={worldSize.height}
+                      renderScale={displaySize.renderScale}
+                      brushSize={drawSettings.brushSize}
+                      color={drawSettings.color}
+                      opacity={drawSettings.opacity}
+                      hardness={drawSettings.hardness}
+                      cloneSource={cloneSourcePoint}
+                      compositeDataUrl={cloneCompositeDataUrl}
+                      onCloneSourceSet={onCloneSourceSet}
+                      onStrokeStart={onDrawStrokeStart}
+                      onLayerStrokeCommit={onDrawStrokeCommit}
+                      onCompositeStrokeCommit={onCompositeDrawCommit}
+                      onDraggingChange={setDrawDragging}
+                    />
+                  ) : null}
                   {selectionMode && selectionImageData && selectionSettings ? (
                     <SelectionOverlay
                       interactive={selectionMode}
@@ -917,6 +1025,71 @@ export function ImagePanel({
       {adjustmentsActive && layerLocked ? (
         <div className="flex h-8 shrink-0 items-center border-t border-white/10 bg-[#2d2d2d] px-2 text-[11px] text-amber-200">
           Unlock the active layer to use {adjustmentLabel}.
+        </div>
+      ) : null}
+
+      {eraserLayerMode ? (
+        <div className="flex h-8 shrink-0 items-center border-t border-white/10 bg-[#2d2d2d] px-2 text-[11px] text-white/90">
+          Click a layer to delete it · Enable Pixel eraser in Properties to erase
+          strokes · Esc to exit
+        </div>
+      ) : null}
+
+      {drawPaintMode && drawToolId ? (
+        <div className="flex h-8 shrink-0 items-center border-t border-white/10 bg-[#2d2d2d] px-2 text-[11px] text-white/90">
+          {drawToolId === "clone-stamp" && !cloneSourcePoint
+            ? "Alt+click to set clone source, then drag to paint"
+            : drawToolId === "clone-stamp"
+              ? "Drag to clone · Alt+click to move source · Esc to exit"
+              : drawToolId === "spot-heal"
+                ? "Paint over blemishes to heal · Esc to exit"
+                : drawToolId === "remove"
+                  ? "Paint over areas to remove · Esc to exit"
+                  : drawToolId === "eraser"
+                    ? "Drag to erase strokes on the Draw layer · Esc to exit"
+                    : "Drag to paint · Esc to exit brush"}
+        </div>
+      ) : null}
+
+      {generativeFillMode && !generativeFillReady ? (
+        <div className="flex h-8 shrink-0 items-center border-t border-white/10 bg-[#2d2d2d] px-2 text-[11px] text-amber-200">
+          Make a selection with a Select tool, then apply Generative Fill.
+        </div>
+      ) : null}
+
+      {generativeFillReady ? (
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-[#2d2d2d] px-2 text-[11px] text-white/90">
+          <span>
+            {selectedPixels.toLocaleString()} px selected
+            {drawSettings?.prompt?.trim()
+              ? ` · “${drawSettings.prompt.trim().slice(0, 48)}${drawSettings.prompt.trim().length > 48 ? "…" : ""}”`
+              : " · contextual fill from surroundings"}
+            {generativeFillBusy ? " · Filling…" : null}
+            {generativeFillError ? ` · ${generativeFillError}` : null}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <WireButton
+              className="h-6 px-2 text-[10px]"
+              onClick={onDeselect}
+              disabled={generativeFillBusy}
+            >
+              Deselect
+            </WireButton>
+            <WireButton
+              className="h-6 px-2 text-[10px]"
+              active
+              onClick={onGenerativeFill}
+              disabled={generativeFillBusy}
+            >
+              {generativeFillBusy ? "Applying…" : "Apply fill"}
+            </WireButton>
+          </div>
+        </div>
+      ) : null}
+
+      {drawToolId && layerLocked ? (
+        <div className="flex h-8 shrink-0 items-center border-t border-white/10 bg-[#2d2d2d] px-2 text-[11px] text-amber-200">
+          Unlock the active layer to use {drawToolLabel(drawToolId)}.
         </div>
       ) : null}
 

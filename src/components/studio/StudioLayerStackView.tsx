@@ -51,7 +51,7 @@ export const StudioLayerStackView = memo(function StudioLayerStackView({
       {layers.map((layer) => {
         if (
           !layer.visible ||
-          layer.kind !== "image" ||
+          layer.kind === "adjustment" ||
           layer.id === hiddenLayerId
         ) {
           return null;

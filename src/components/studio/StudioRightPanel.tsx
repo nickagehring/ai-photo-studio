@@ -2,6 +2,7 @@
 
 import { useCallback, useRef } from "react";
 import { StudioAdjustmentProperties } from "@/components/studio/StudioAdjustmentProperties";
+import { StudioDrawProperties } from "@/components/studio/StudioDrawProperties";
 import { StudioSelectionActions } from "@/components/studio/StudioSelectionActions";
 import { StudioSelectionProperties } from "@/components/studio/StudioSelectionProperties";
 import { StudioLayersPanel } from "@/components/studio/StudioLayersPanel";
@@ -9,6 +10,7 @@ import { StudioToolsPanel } from "@/components/studio/StudioToolsPanel";
 import { VerticalSplitHandle } from "@/components/studio/VerticalSplitHandle";
 import { isMovableLayer } from "@/lib/studioLayerModel";
 import type { StudioLayer } from "@/lib/studioLayerModel";
+import type { StudioLayerContentById } from "@/lib/studioLayerContent";
 import type {
   HueSaturationValues,
   SharpenValues,
@@ -21,6 +23,8 @@ import {
   type StudioSelectionSettings,
 } from "@/lib/studioSelectionModel";
 import type { StudioSelectionToolId } from "@/lib/studioSelectionTools";
+import type { StudioDrawSettings } from "@/lib/studioDrawModel";
+import type { StudioDrawToolId } from "@/lib/studioDrawTools";
 import {
   clampToolsPanelRatio,
   PROPERTIES_PANEL_MIN_PX,
@@ -31,10 +35,13 @@ import {
 export function StudioRightPanel({
   open = true,
   layers,
+  layerContents,
   activeLayerId,
   activeToolId,
   adjustmentToolId,
   selectionToolId,
+  drawToolId,
+  drawSettings,
   hueSaturation,
   vibrance,
   sharpen,
@@ -49,11 +56,13 @@ export function StudioRightPanel({
   onToggleLayerVisible,
   onToggleLayerLocked,
   onLayerOpacityChange,
+  onRenameLayer,
   onSelectTool,
   onHueSaturationChange,
   onVibranceChange,
   onSharpenChange,
   onSelectionSettingsChange,
+  onDrawSettingsChange,
   onDeselect,
   onSelectSubject,
   onCropToSelection,
@@ -65,10 +74,13 @@ export function StudioRightPanel({
 }: {
   open?: boolean;
   layers: StudioLayer[];
+  layerContents: StudioLayerContentById;
   activeLayerId: string | null;
   activeToolId: string | null;
   adjustmentToolId: StudioAdjustmentToolId | null;
   selectionToolId: StudioSelectionToolId | null;
+  drawToolId: StudioDrawToolId | null;
+  drawSettings: StudioDrawSettings;
   hueSaturation: HueSaturationValues;
   vibrance: VibranceValues;
   sharpen: SharpenValues;
@@ -83,11 +95,13 @@ export function StudioRightPanel({
   onToggleLayerVisible: (layerId: string) => void;
   onToggleLayerLocked: (layerId: string) => void;
   onLayerOpacityChange: (layerId: string, opacity: number) => void;
+  onRenameLayer?: (layerId: string, name: string) => void;
   onSelectTool: (toolId: string) => void;
   onHueSaturationChange: (values: HueSaturationValues) => void;
   onVibranceChange: (values: VibranceValues) => void;
   onSharpenChange: (values: SharpenValues) => void;
   onSelectionSettingsChange: (settings: StudioSelectionSettings) => void;
+  onDrawSettingsChange: (settings: StudioDrawSettings) => void;
   onDeselect: () => void;
   onSelectSubject: () => void;
   onCropToSelection: () => void;
@@ -163,6 +177,14 @@ export function StudioRightPanel({
                 onDeselect={onDeselect}
                 onSelectSubject={onSelectSubject}
               />
+              <div className={drawToolId ? "mt-2" : undefined}>
+                <StudioDrawProperties
+                  toolId={drawToolId}
+                  settings={drawSettings}
+                  disabled={layerLocked}
+                  onSettingsChange={onDrawSettingsChange}
+                />
+              </div>
               <div className={selectionToolId ? "mt-2" : undefined}>
                 <StudioSelectionActions
                   mask={selectionMask}
@@ -181,6 +203,7 @@ export function StudioRightPanel({
               <div
                 className={
                   adjustmentToolId ||
+                  drawToolId ||
                   selectionToolId ||
                   hasSelection(selectionMask)
                     ? "mt-2"
@@ -189,11 +212,13 @@ export function StudioRightPanel({
               >
                 <StudioLayersPanel
                 layers={layers}
+                contentsByLayerId={layerContents}
                 activeLayerId={activeLayerId}
                 onSelectLayer={onSelectLayer}
                 onToggleVisible={onToggleLayerVisible}
                 onToggleLocked={onToggleLayerLocked}
                 onOpacityChange={onLayerOpacityChange}
+                onRenameLayer={onRenameLayer}
                 onDeleteLayer={
                   onDeletePastedLayer
                     ? () => onDeletePastedLayer()

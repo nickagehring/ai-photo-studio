@@ -3,6 +3,12 @@ import type { StudioLayerContentById } from "@/lib/studioLayerContent";
 import { parseStudioLayerContent } from "@/lib/studioLayerContent";
 import type { StudioLayer } from "@/lib/studioLayerModel";
 import { clampStudioImageZoom } from "@/lib/studioImageViewport";
+import { isPixelPreset } from "@/lib/ai/types";
+import {
+  isGameArtStyle,
+  isGameAssetKind,
+  isGameViewMode,
+} from "@/lib/ai/gameAssetOptions";
 
 export type StudioPaneId = "ai" | "image";
 
@@ -61,7 +67,7 @@ function parseStudioImage(value: unknown): StudioImage | null {
   ) {
     return null;
   }
-  return {
+  const image: StudioImage = {
     id: value.id,
     name: value.name,
     dataUrl: value.dataUrl,
@@ -69,6 +75,25 @@ function parseStudioImage(value: unknown): StudioImage | null {
     height: value.height,
     mimeType: value.mimeType,
   };
+  if (value.profile === "pixel-art" || value.profile === "photo") {
+    image.profile = value.profile;
+  }
+  if (isPixelPreset(value.pixelPreset)) {
+    image.pixelPreset = value.pixelPreset;
+  }
+  if (isGameAssetKind(value.gameAssetKind)) {
+    image.gameAssetKind = value.gameAssetKind;
+  }
+  if (isGameViewMode(value.gameViewMode)) {
+    image.gameViewMode = value.gameViewMode;
+  }
+  if (isGameArtStyle(value.gameArtStyle)) {
+    image.gameArtStyle = value.gameArtStyle;
+  }
+  if (value.source === "upload" || value.source === "ai" || value.source === "blank") {
+    image.source = value.source;
+  }
+  return image;
 }
 
 function parseStudioLayer(value: unknown): StudioLayer | null {

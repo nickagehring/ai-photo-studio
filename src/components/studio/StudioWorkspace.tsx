@@ -17,6 +17,7 @@ import {
 } from "@/components/studio/ToolsToolbarCluster";
 import {
   defaultLayersForImage,
+  createDrawingLayer,
   createPastedLayer,
   isMovableLayer,
   type StudioLayer,
@@ -25,6 +26,8 @@ import { isMoveLayerToolId } from "@/lib/studioLayerTools";
 import {
   backgroundLayerContent,
   compositeStudioLayers,
+  drawingLayerContent,
+  nextDrawingLayerName,
   nextPastedLayerName,
   pastedLayerContent,
   layerContentSelectionBounds,
@@ -68,7 +71,24 @@ import {
 } from "@/lib/studioSelectionActions";
 import { hasSelection } from "@/lib/studioSelectionModel";
 import { isSelectionToolId } from "@/lib/studioSelectionTools";
-import { findTopmostMovableLayerAtPoint } from "@/lib/studioLayerTransform";
+import {
+  DEFAULT_DRAW_SETTINGS,
+  defaultDrawSettingsForTool,
+  type StudioDrawSettings,
+} from "@/lib/studioDrawModel";
+import {
+  imageDataToDataUrl,
+} from "@/lib/studioDrawOps";
+import { inpaintSelectionMask } from "@/lib/studioHealOps";
+import {
+  isCompositeDrawToolId,
+  isDrawToolId,
+  isLayerDrawToolId,
+  isPaintDrawToolId,
+} from "@/lib/studioDrawTools";
+import type { DrawStrokeTarget } from "@/components/studio/DrawOverlay";
+import type { WorldPoint } from "@/lib/studioDrawOps";
+import { findTopmostDeletableLayerAtPoint, findTopmostMovableLayerAtPoint } from "@/lib/studioLayerTransform";
 import {
   canRedoImageEdit,
   canUndoImageEdit,
@@ -221,6 +241,18 @@ export function StudioWorkspace() {
   >({});
   const [selectionSettings, setSelectionSettings] =
     useState<StudioSelectionSettings>(DEFAULT_SELECTION_SETTINGS);
+  const [drawSettings, setDrawSettings] =
+    useState<StudioDrawSettings>(DEFAULT_DRAW_SETTINGS);
+  const [cloneSourcePoint, setCloneSourcePoint] = useState<WorldPoint | null>(
+    null
+  );
+  const [cloneCompositeDataUrl, setCloneCompositeDataUrl] = useState<
+    string | null
+  >(null);
+  const [generativeFillBusy, setGenerativeFillBusy] = useState(false);
+  const [generativeFillError, setGenerativeFillError] = useState<string | null>(
+    null
+  );
   const [selectionBusy, setSelectionBusy] = useState(false);
   const [selectionActionError, setSelectionActionError] = useState<string | null>(
     null
@@ -281,6 +313,25 @@ export function StudioWorkspace() {
       [image.id]: background.id,
     }));
   }, []);
+
+  const handleCreateImage = useCallback(
+    (image: StudioImage) => {
+      setImages((prev) => [...prev, image]);
+      initLayersForImage(image);
+      setActiveImageId(image.id);
+      setUploadError(null);
+      setOpen((prev) => ({ ...prev, image: true }));
+    },
+    [initLayersForImage]
+  );
+
+  const handleCreateBlankProject = useCallback(
+    (image: StudioImage) => {
+      handleCreateImage(image);
+      setOpen((prev) => ({ ...prev, ai: true, image: true }));
+    },
+    [handleCreateImage]
+  );
 
   const updateActiveImageLayers = useCallback(
     (updater: (layers: StudioLayer[]) => StudioLayer[]) => {
@@ -538,6 +589,30 @@ export function StudioWorkspace() {
     [layersByImageId]
   );
 
+  const handleFillBlankProject = useCallback(
+    (imageId: string, generated: StudioImage) => {
+      setImages((prev) =>
+        prev.map((image) =>
+          image.id === imageId
+            ? {
+                ...generated,
+                id: imageId,
+              }
+            : image
+        )
+      );
+      flattenLayersToBackground(imageId, {
+        dataUrl: generated.dataUrl,
+        width: generated.width,
+        height: generated.height,
+      });
+      setActiveImageId(imageId);
+      setUploadError(null);
+      setOpen((prev) => ({ ...prev, image: true }));
+    },
+    [flattenLayersToBackground]
+  );
+
   const applyLayerSnapshot = useCallback(
     (imageId: string, snapshot: ImageEditSnapshot) => {
       if (snapshot.layers) {
@@ -654,6 +729,20 @@ export function StudioWorkspace() {
       }));
     },
     [activeImageId]
+  );
+
+  const handleRenameLayer = useCallback(
+    (layerId: string, name: string) => {
+      if (!activeImageId) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      updateActiveImageLayers((layers) =>
+        layers.map((layer) =>
+          layer.id === layerId ? { ...layer, name: trimmed } : layer
+        )
+      );
+    },
+    [activeImageId, updateActiveImageLayers]
   );
 
   const handleLayerMoveStart = useCallback(() => {
@@ -832,6 +921,42 @@ export function StudioWorkspace() {
     ? (selectionByImageId[activeImageId] ?? null)
     : null;
   const selectionToolId = isSelectionToolId(activeToolId) ? activeToolId : null;
+  const drawToolId = isDrawToolId(activeToolId) ? activeToolId : null;
+
+  useEffect(() => {
+    if (!drawToolId) return;
+    setDrawSettings(defaultDrawSettingsForTool(drawToolId));
+    setGenerativeFillError(null);
+  }, [drawToolId]);
+
+  useEffect(() => {
+    setCloneSourcePoint(null);
+    setCloneCompositeDataUrl(null);
+  }, [activeImageId, drawToolId]);
+
+  useEffect(() => {
+    if (drawToolId !== "clone-stamp" || !activeImage || !activeImageId) {
+      setCloneCompositeDataUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    void compositeActiveImageSnapshot().then((snapshot) => {
+      if (cancelled) return;
+      setCloneCompositeDataUrl(snapshot?.dataUrl ?? null);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeImage,
+    activeImageId,
+    drawToolId,
+    compositeActiveImageSnapshot,
+    layerContentByImageId,
+    layersByImageId,
+  ]);
 
   useEffect(() => {
     if (!activeImage?.id || !selectionToolId) {
@@ -882,6 +1007,201 @@ export function StudioWorkspace() {
     setActiveSelectionMask(null);
     setSelectionActionError(null);
   }, [setActiveSelectionMask]);
+
+  const handleDrawStrokeStart = useCallback(async (): Promise<DrawStrokeTarget | null> => {
+    if (!activeImage || !activeImageId || activeLayer?.locked) return null;
+    if (!drawToolId || !isPaintDrawToolId(drawToolId)) return null;
+
+    const layers = layersByImageId[activeImageId] ?? [];
+    const contents = { ...(layerContentByImageId[activeImageId] ?? {}) };
+
+    setHistoryByImageId((historyPrev) => ({
+      ...historyPrev,
+      [activeImageId]: pushImageEditHistory(
+        historyPrev[activeImageId] ?? createImageEditHistory(),
+        imageToEditSnapshot(activeImage, layers, contents)
+      ),
+    }));
+
+    if (isCompositeDrawToolId(drawToolId)) {
+      const composite = await compositeActiveImageSnapshot();
+      if (!composite) return null;
+      return {
+        mode: "composite",
+        dataUrl: composite.dataUrl,
+        width: composite.width,
+        height: composite.height,
+      };
+    }
+
+    const activeIsDrawing =
+      activeLayer?.kind === "drawing" &&
+      activeLayerId &&
+      contents[activeLayerId];
+
+    if (activeIsDrawing && activeLayerId && isLayerDrawToolId(drawToolId)) {
+      return {
+        mode: "layer",
+        layerId: activeLayerId,
+        content: contents[activeLayerId]!,
+      };
+    }
+
+    if (drawToolId === "eraser" && drawSettings.eraserPixelMode) {
+      const topDrawing = [...layers].reverse().find((layer) => layer.kind === "drawing");
+      const topDrawingContent = topDrawing ? contents[topDrawing.id] : null;
+      if (topDrawing && topDrawingContent) {
+        setActiveLayerIdByImageId((prev) => ({
+          ...prev,
+          [activeImageId]: topDrawing.id,
+        }));
+        return {
+          mode: "layer",
+          layerId: topDrawing.id,
+          content: topDrawingContent,
+        };
+      }
+      return null;
+    }
+
+    const newLayer = createDrawingLayer(nextDrawingLayerName(layers));
+    const newContent = drawingLayerContent(
+      activeImage.width,
+      activeImage.height
+    );
+    const nextLayers = [...layers, newLayer];
+    const nextContents = {
+      ...contents,
+      [newLayer.id]: newContent,
+    };
+
+    setLayersByImageId((prev) => ({
+      ...prev,
+      [activeImageId]: nextLayers,
+    }));
+    setLayerContentByImageId((prev) => ({
+      ...prev,
+      [activeImageId]: nextContents,
+    }));
+    setActiveLayerIdByImageId((prev) => ({
+      ...prev,
+      [activeImageId]: newLayer.id,
+    }));
+    setActiveSelectionMask(null);
+    setSelectionActionError(null);
+
+    return {
+      mode: "layer",
+      layerId: newLayer.id,
+      content: newContent,
+    };
+  }, [
+    activeImage,
+    activeImageId,
+    activeLayer?.kind,
+    activeLayer?.locked,
+    activeLayerId,
+    compositeActiveImageSnapshot,
+    drawToolId,
+    drawSettings.eraserPixelMode,
+    layerContentByImageId,
+    layersByImageId,
+    setActiveSelectionMask,
+  ]);
+
+  const handleDrawStrokeCommit = useCallback(
+    (layerId: string, dataUrl: string) => {
+      if (!activeImageId) return;
+      setLayerContentByImageId((prev) => {
+        const contents = prev[activeImageId] ?? {};
+        const current = contents[layerId];
+        if (!current) return prev;
+        if (current.dataUrl === dataUrl) return prev;
+        return {
+          ...prev,
+          [activeImageId]: {
+            ...contents,
+            [layerId]: {
+              ...current,
+              dataUrl,
+            },
+          },
+        };
+      });
+    },
+    [activeImageId]
+  );
+
+  const handleCompositeDrawCommit = useCallback(
+    (dataUrl: string) => {
+      if (!activeImage) return;
+      commitImageEdit(
+        activeImage.id,
+        {
+          dataUrl,
+          width: activeImage.width,
+          height: activeImage.height,
+        },
+        { clearSelection: true }
+      );
+      setSelectionActionError(null);
+    },
+    [activeImage, commitImageEdit]
+  );
+
+  const handleGenerativeFill = useCallback(async () => {
+    if (
+      !activeImage ||
+      !activeImageId ||
+      !activeSelectionMask ||
+      activeLayer?.locked
+    ) {
+      return;
+    }
+
+    setGenerativeFillBusy(true);
+    setGenerativeFillError(null);
+    try {
+      const composite = await compositeActiveImageSnapshot();
+      if (!composite) {
+        throw new Error("Could not read image");
+      }
+
+      const imageData = await loadImageDataFromDataUrl(composite.dataUrl);
+      const filled = inpaintSelectionMask(imageData, activeSelectionMask);
+      const outputMime =
+        activeImage.mimeType === "image/jpeg" || activeImage.mimeType === "image/jpg"
+          ? "image/jpeg"
+          : activeImage.mimeType === "image/webp"
+            ? "image/webp"
+            : "image/png";
+      const dataUrl = imageDataToDataUrl(filled, outputMime);
+
+      commitImageEdit(
+        activeImage.id,
+        {
+          dataUrl,
+          width: activeImage.width,
+          height: activeImage.height,
+        },
+        { clearSelection: true }
+      );
+      setActiveToolId(null);
+    } catch (error) {
+      setGenerativeFillError(
+        error instanceof Error ? error.message : "Generative fill failed"
+      );
+    } finally {
+      setGenerativeFillBusy(false);
+    }
+  }, [
+    activeImage,
+    activeImageId,
+    activeLayer?.locked,
+    activeSelectionMask,
+    commitImageEdit,
+    compositeActiveImageSnapshot,
+  ]);
 
   const handleInvertSelection = useCallback(() => {
     if (!activeSelectionMask) return;
@@ -954,55 +1274,86 @@ export function StudioWorkspace() {
     );
   }, [activeImage, activeSelectionMask, runSelectionImageAction]);
 
+  const handleDeleteLayerById = useCallback(
+    (layerId: string) => {
+      if (!activeImage || !activeImageId || activeLayer?.locked) return;
+      if (!isMovableLayer(activeLayers, layerId)) return;
+
+      const layers = layersByImageId[activeImageId] ?? [];
+      const contents = layerContentByImageId[activeImageId] ?? {};
+
+      setHistoryByImageId((historyPrev) => ({
+        ...historyPrev,
+        [activeImageId]: pushImageEditHistory(
+          historyPrev[activeImageId] ?? createImageEditHistory(),
+          imageToEditSnapshot(activeImage, layers, contents)
+        ),
+      }));
+
+      const nextLayers = layers.filter((layer) => layer.id !== layerId);
+      const nextContents = { ...contents };
+      delete nextContents[layerId];
+
+      setLayersByImageId((prev) => ({
+        ...prev,
+        [activeImageId]: nextLayers,
+      }));
+      setLayerContentByImageId((prev) => ({
+        ...prev,
+        [activeImageId]: nextContents,
+      }));
+      setActiveLayerIdByImageId((prev) => ({
+        ...prev,
+        [activeImageId]:
+          prev[activeImageId] === layerId
+            ? (nextLayers[0]?.id ?? null)
+            : prev[activeImageId],
+      }));
+      setActiveSelectionMask(null);
+      setSelectionActionError(null);
+      if (isMoveLayerToolId(activeToolId)) {
+        setActiveToolId(null);
+      }
+    },
+    [
+      activeImage,
+      activeImageId,
+      activeLayer?.locked,
+      activeLayers,
+      activeToolId,
+      layerContentByImageId,
+      layersByImageId,
+      setActiveSelectionMask,
+    ]
+  );
+
   const handleDeletePastedLayer = useCallback(() => {
-    if (!activeImage || !activeImageId || !activeLayerId || activeLayer?.locked) {
-      return;
-    }
-    if (!isMovableLayer(activeLayers, activeLayerId)) return;
+    if (!activeLayerId) return;
+    handleDeleteLayerById(activeLayerId);
+  }, [activeLayerId, handleDeleteLayerById]);
 
-    const layers = layersByImageId[activeImageId] ?? [];
-    const contents = layerContentByImageId[activeImageId] ?? {};
-
-    setHistoryByImageId((historyPrev) => ({
-      ...historyPrev,
-      [activeImageId]: pushImageEditHistory(
-        historyPrev[activeImageId] ?? createImageEditHistory(),
-        imageToEditSnapshot(activeImage, layers, contents)
-      ),
-    }));
-
-    const nextLayers = layers.filter((layer) => layer.id !== activeLayerId);
-    const nextContents = { ...contents };
-    delete nextContents[activeLayerId];
-
-    setLayersByImageId((prev) => ({
-      ...prev,
-      [activeImageId]: nextLayers,
-    }));
-    setLayerContentByImageId((prev) => ({
-      ...prev,
-      [activeImageId]: nextContents,
-    }));
-    setActiveLayerIdByImageId((prev) => ({
-      ...prev,
-      [activeImageId]: nextLayers[0]?.id ?? null,
-    }));
-    setActiveSelectionMask(null);
-    setSelectionActionError(null);
-    if (isMoveLayerToolId(activeToolId)) {
-      setActiveToolId(null);
-    }
-  }, [
-    activeImage,
-    activeImageId,
-    activeLayer?.locked,
-    activeLayerId,
-    activeLayers,
-    activeToolId,
-    layerContentByImageId,
-    layersByImageId,
-    setActiveSelectionMask,
-  ]);
+  const handleEraseLayerAtPoint = useCallback(
+    (worldX: number, worldY: number) => {
+      if (!activeImageId || activeLayer?.locked) return;
+      const layers = layersByImageId[activeImageId] ?? [];
+      const contents = layerContentByImageId[activeImageId] ?? {};
+      const layerId = findTopmostDeletableLayerAtPoint(
+        layers,
+        contents,
+        worldX,
+        worldY
+      );
+      if (!layerId) return;
+      handleDeleteLayerById(layerId);
+    },
+    [
+      activeImageId,
+      activeLayer?.locked,
+      handleDeleteLayerById,
+      layerContentByImageId,
+      layersByImageId,
+    ]
+  );
 
   const handleDeleteActiveTarget = useCallback(() => {
     if (isMovableLayer(activeLayers, activeLayerId)) {
@@ -1327,7 +1678,15 @@ export function StudioWorkspace() {
   const paneContent = (id: StudioPaneId) => {
     switch (id) {
       case "ai":
-        return <AiPanel />;
+        return (
+          <AiPanel
+            images={images}
+            activeImage={activeImage ?? null}
+            onImageGenerated={handleCreateImage}
+            onFillBlankProject={handleFillBlankProject}
+            onError={setUploadError}
+          />
+        );
       case "image":
         return (
           <ImagePanel
@@ -1349,9 +1708,20 @@ export function StudioWorkspace() {
             selectionMask={activeSelectionMask}
             selectionImageData={selectionImageData}
             selectionSettings={selectionSettings}
+            drawSettings={drawSettings}
+            cloneSourcePoint={cloneSourcePoint}
+            cloneCompositeDataUrl={cloneCompositeDataUrl}
+            generativeFillBusy={generativeFillBusy}
+            generativeFillError={generativeFillError}
             selectionBusy={selectionBusy}
             selectionActionError={selectionActionError}
             onSelectionMaskChange={setActiveSelectionMask}
+            onDrawStrokeStart={handleDrawStrokeStart}
+            onDrawStrokeCommit={handleDrawStrokeCommit}
+            onCompositeDrawCommit={handleCompositeDrawCommit}
+            onCloneSourceSet={setCloneSourcePoint}
+            onEraseLayerAtPoint={handleEraseLayerAtPoint}
+            onGenerativeFill={() => void handleGenerativeFill()}
             onDeselect={handleDeselect}
             onSelectSubject={() => void handleSelectSubject()}
             onCropToSelection={handleCropToSelection}
@@ -1445,14 +1815,10 @@ export function StudioWorkspace() {
               open
               images={images}
               activeImageId={activeImageId}
+              onCreateImage={handleCreateImage}
+              onCreateBlankProject={handleCreateBlankProject}
               onSelectImage={(id) => {
                 setActiveImageId(id);
-                setUploadError(null);
-                setOpen((prev) => ({ ...prev, image: true }));
-              }}
-              onCreateImage={(image) => {
-                setImages((prev) => [...prev, image]);
-                initLayersForImage(image);
                 setUploadError(null);
                 setOpen((prev) => ({ ...prev, image: true }));
               }}
@@ -1540,10 +1906,13 @@ export function StudioWorkspace() {
             <StudioRightPanel
               open
               layers={activeLayers}
+              layerContents={activeLayerContents}
               activeLayerId={activeLayerId}
               activeToolId={activeToolId}
               adjustmentToolId={adjustmentToolId}
               selectionToolId={selectionToolId}
+              drawToolId={drawToolId}
+              drawSettings={drawSettings}
               hueSaturation={hueSaturation}
               vibrance={vibrance}
               sharpen={sharpen}
@@ -1572,11 +1941,13 @@ export function StudioWorkspace() {
                 );
               }}
               onLayerOpacityChange={handleLayerOpacityChange}
+              onRenameLayer={handleRenameLayer}
               onSelectTool={setActiveToolId}
               onHueSaturationChange={setHueSaturation}
               onVibranceChange={setVibrance}
               onSharpenChange={setSharpen}
               onSelectionSettingsChange={setSelectionSettings}
+              onDrawSettingsChange={setDrawSettings}
               onDeselect={handleDeselect}
               onSelectSubject={() => void handleSelectSubject()}
               onCropToSelection={handleCropToSelection}

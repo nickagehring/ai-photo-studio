@@ -3,11 +3,18 @@
 import { useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { WireButton } from "@/components/ui/wire-button";
+import type { GameArtStyle, GameAssetKind, GameViewMode } from "@/lib/ai/gameAssetOptions";
+import type { PixelPreset } from "@/lib/ai/types";
+import { createStudioImageFromParsed } from "@/lib/studioImageFromData";
+import { createBlankStudioImage } from "@/lib/studioBlankImage";
+import { nextImageName, nextProjectName } from "@/lib/studioImageNames";
 import {
   fileToStudioImage,
   type ParsedStudioImageFile,
 } from "@/lib/studioImageUpload";
 import { cn } from "@/lib/utils";
+
+export type StudioImageProfile = "pixel-art" | "photo";
 
 export interface StudioImage {
   id: string;
@@ -16,20 +23,12 @@ export interface StudioImage {
   width: number;
   height: number;
   mimeType: string;
-}
-
-function nextImageName(images: StudioImage[], preferred?: string): string {
-  const used = new Set(images.map((image) => image.name));
-  const base = preferred?.trim() || `Image ${images.length + 1}`;
-  if (!used.has(base)) return base;
-
-  let index = 2;
-  let name = `${base} ${index}`;
-  while (used.has(name)) {
-    index += 1;
-    name = `${base} ${index}`;
-  }
-  return name;
+  profile?: StudioImageProfile;
+  pixelPreset?: PixelPreset;
+  gameAssetKind?: GameAssetKind;
+  gameViewMode?: GameViewMode;
+  gameArtStyle?: GameArtStyle;
+  source?: "upload" | "ai" | "blank";
 }
 
 export function ImageSidebar({
@@ -38,6 +37,7 @@ export function ImageSidebar({
   activeImageId,
   onSelectImage,
   onCreateImage,
+  onCreateBlankProject,
   onDeleteImage,
   onUploadError,
 }: {
@@ -46,6 +46,7 @@ export function ImageSidebar({
   activeImageId: string | null;
   onSelectImage: (id: string) => void;
   onCreateImage: (image: StudioImage) => void;
+  onCreateBlankProject: (image: StudioImage) => void;
   onDeleteImage: (id: string) => void;
   onUploadError?: (message: string) => void;
 }) {
@@ -61,7 +62,15 @@ export function ImageSidebar({
 
   if (!open) return null;
 
-  const handleNewImage = () => {
+  const handleNewProject = () => {
+    const name = nextProjectName(
+      images.map((image) => image.name),
+      images.length + 1
+    );
+    onCreateBlankProject(createBlankStudioImage(name));
+  };
+
+  const handleImportImage = () => {
     inputRef.current?.click();
   };
 
@@ -80,7 +89,13 @@ export function ImageSidebar({
     try {
       const parsed = await fileToStudioImage(file);
       setPendingUpload(parsed);
-      setNameDraft(nextImageName(images, parsed.name));
+      setNameDraft(
+        nextImageName(
+          images.map((image) => image.name),
+          parsed.name,
+          images.length + 1
+        )
+      );
       setNameError(null);
       requestAnimationFrame(() => nameInputRef.current?.select());
     } catch (error) {
@@ -106,14 +121,10 @@ export function ImageSidebar({
       return;
     }
 
-    const image: StudioImage = {
-      id: `image-${Date.now()}`,
+    const image = createStudioImageFromParsed(pendingUpload, {
       name: trimmed,
-      dataUrl: pendingUpload.dataUrl,
-      width: pendingUpload.width,
-      height: pendingUpload.height,
-      mimeType: pendingUpload.mimeType,
-    };
+      source: "upload",
+    });
     onCreateImage(image);
     onSelectImage(image.id);
     closeNameDialog();
@@ -132,7 +143,7 @@ export function ImageSidebar({
       <div className="flex-1 overflow-y-auto p-1.5">
         {images.length === 0 ? (
           <p className="px-0.5 py-2 text-center text-[11px] leading-snug text-muted-foreground">
-            No images yet
+            No projects yet. Start with New Project or Import Image.
           </p>
         ) : null}
         <ul className="space-y-1">
@@ -170,19 +181,27 @@ export function ImageSidebar({
         </ul>
       </div>
       <div className="border-t border-[var(--wire-border)] p-1.5">
-        <WireButton
-          className="w-full bg-background px-1.5 py-1.5 text-[11px] leading-tight hover:bg-background"
-          onClick={handleNewImage}
-          disabled={uploading}
-        >
-          {uploading ? "Uploading…" : "+ New Image"}
-        </WireButton>
+        <div className="flex gap-1">
+          <WireButton
+            className="flex-1 bg-background px-1.5 py-1.5 text-[11px] leading-tight hover:bg-background"
+            onClick={handleNewProject}
+          >
+            New Project
+          </WireButton>
+          <WireButton
+            className="flex-1 bg-background px-1.5 py-1.5 text-[11px] leading-tight hover:bg-background"
+            onClick={handleImportImage}
+            disabled={uploading}
+          >
+            {uploading ? "Importing…" : "Import Image"}
+          </WireButton>
+        </div>
       </div>
 
       {pendingUpload ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/20 p-4">
           <div className="w-full max-w-sm rounded border border-[var(--wire-border)] bg-background p-4 shadow-sm">
-            <p className="text-sm font-medium">Name your image</p>
+            <p className="text-sm font-medium">Name imported image</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {pendingUpload.width}×{pendingUpload.height} · choose a name for this
               project

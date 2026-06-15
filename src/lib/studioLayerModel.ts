@@ -31,6 +31,21 @@ export function createPastedLayer(name: string): StudioLayer {
   };
 }
 
+export function createDrawingLayer(name: string): StudioLayer {
+  return {
+    id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    kind: "drawing",
+    visible: true,
+    locked: false,
+    opacity: 100,
+  };
+}
+
+export function isDrawingLayer(layer: StudioLayer | null | undefined): boolean {
+  return layer?.kind === "drawing";
+}
+
 export function defaultLayersForImage(imageName: string): StudioLayer[] {
   return [createBackgroundLayer(imageName || "Background")];
 }

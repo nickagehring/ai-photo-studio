@@ -1,3 +1,4 @@
+import { createEmptyLayerDataUrl } from "@/lib/studioDrawOps";
 import type { StudioLayer } from "@/lib/studioLayerModel";
 import { drawLayerOnCanvas } from "@/lib/studioLayerTransform";
 
@@ -58,6 +59,21 @@ export function backgroundLayerContent(image: {
     dataUrl: image.dataUrl,
     width: image.width,
     height: image.height,
+    offsetX: 0,
+    offsetY: 0,
+    rotationDeg: 0,
+  };
+}
+
+export function drawingLayerContent(
+  docWidth: number,
+  docHeight: number,
+  dataUrl?: string
+): StudioLayerContent {
+  return {
+    dataUrl: dataUrl ?? createEmptyLayerDataUrl(docWidth, docHeight),
+    width: docWidth,
+    height: docHeight,
     offsetX: 0,
     offsetY: 0,
     rotationDeg: 0,
@@ -171,7 +187,11 @@ async function paintStudioLayerStack(
   ctx.imageSmoothingEnabled = false;
 
   for (const layer of layers) {
-    if (!layer.visible || layer.kind !== "image" || excluded.has(layer.id)) {
+    if (
+      !layer.visible ||
+      layer.kind === "adjustment" ||
+      excluded.has(layer.id)
+    ) {
       continue;
     }
     const content = contentsByLayerId[layer.id];
@@ -246,6 +266,15 @@ export async function compositeStudioLayers(
     width: docWidth,
     height: docHeight,
   };
+}
+
+export function nextDrawingLayerName(layers: StudioLayer[]): string {
+  const used = new Set(layers.map((layer) => layer.name));
+  let index = 1;
+  while (used.has(`Draw ${index}`)) {
+    index += 1;
+  }
+  return `Draw ${index}`;
 }
 
 export function nextPastedLayerName(layers: StudioLayer[]): string {

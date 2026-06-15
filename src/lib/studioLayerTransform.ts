@@ -214,3 +214,24 @@ export function findTopmostMovableLayerAtPoint(
   }
   return null;
 }
+
+/** Topmost pasted or drawing layer at a point (excludes background). */
+export function findTopmostDeletableLayerAtPoint(
+  layers: StudioLayer[],
+  contentsByLayerId: Record<string, StudioLayerContent>,
+  worldX: number,
+  worldY: number
+): string | null {
+  for (let i = layers.length - 1; i >= 0; i -= 1) {
+    const layer = layers[i]!;
+    if (i === 0) continue;
+    if (!layer.visible || layer.locked) continue;
+    if (layer.kind !== "image" && layer.kind !== "drawing") continue;
+    const content = contentsByLayerId[layer.id];
+    if (!content) continue;
+    if (hitTestLayerAtPoint(worldX, worldY, content)) {
+      return layer.id;
+    }
+  }
+  return null;
+}
