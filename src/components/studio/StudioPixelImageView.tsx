@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { studioPixelGridStyle } from "@/lib/studioPixelGrid";
 
 type StudioPixelImageViewProps = {
   src: string;
@@ -73,13 +74,7 @@ export function StudioPixelImageView({
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
-          style={{
-            backgroundImage: [
-              "linear-gradient(to right, rgba(255,255,255,0.25) 1px, transparent 1px)",
-              "linear-gradient(to bottom, rgba(255,255,255,0.25) 1px, transparent 1px)",
-            ].join(", "),
-            backgroundSize: `${cellSize}px ${cellSize}px`,
-          }}
+          style={studioPixelGridStyle(cellSize)}
         />
       </div>
     );

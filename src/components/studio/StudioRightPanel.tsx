@@ -1,10 +1,26 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
+import { StudioAdjustmentProperties } from "@/components/studio/StudioAdjustmentProperties";
+import { StudioSelectionActions } from "@/components/studio/StudioSelectionActions";
+import { StudioSelectionProperties } from "@/components/studio/StudioSelectionProperties";
 import { StudioLayersPanel } from "@/components/studio/StudioLayersPanel";
 import { StudioToolsPanel } from "@/components/studio/StudioToolsPanel";
 import { VerticalSplitHandle } from "@/components/studio/VerticalSplitHandle";
+import { isMovableLayer } from "@/lib/studioLayerModel";
 import type { StudioLayer } from "@/lib/studioLayerModel";
+import type {
+  HueSaturationValues,
+  SharpenValues,
+  StudioAdjustmentToolId,
+  VibranceValues,
+} from "@/lib/studioImageAdjustments";
+import {
+  hasSelection,
+  type SelectionMask,
+  type StudioSelectionSettings,
+} from "@/lib/studioSelectionModel";
+import type { StudioSelectionToolId } from "@/lib/studioSelectionTools";
 import {
   clampToolsPanelRatio,
   PROPERTIES_PANEL_MIN_PX,
@@ -17,33 +33,82 @@ export function StudioRightPanel({
   layers,
   activeLayerId,
   activeToolId,
+  adjustmentToolId,
+  selectionToolId,
+  hueSaturation,
+  vibrance,
+  sharpen,
+  selectionSettings,
+  selectionMask,
+  layerLocked = false,
+  selectionBusy = false,
+  selectionActionError = null,
+  toolsPanelRatio,
+  onToolsPanelRatioChange,
   onSelectLayer,
   onToggleLayerVisible,
   onToggleLayerLocked,
   onLayerOpacityChange,
   onSelectTool,
+  onHueSaturationChange,
+  onVibranceChange,
+  onSharpenChange,
+  onSelectionSettingsChange,
+  onDeselect,
+  onSelectSubject,
+  onCropToSelection,
+  onDeleteSelection,
+  onDeletePastedLayer,
+  onInvertSelection,
+  onCopySelection,
+  onPaste,
 }: {
   open?: boolean;
   layers: StudioLayer[];
   activeLayerId: string | null;
   activeToolId: string | null;
+  adjustmentToolId: StudioAdjustmentToolId | null;
+  selectionToolId: StudioSelectionToolId | null;
+  hueSaturation: HueSaturationValues;
+  vibrance: VibranceValues;
+  sharpen: SharpenValues;
+  selectionSettings: StudioSelectionSettings;
+  selectionMask: SelectionMask | null;
+  layerLocked?: boolean;
+  selectionBusy?: boolean;
+  selectionActionError?: string | null;
+  toolsPanelRatio: number;
+  onToolsPanelRatioChange: (ratio: number) => void;
   onSelectLayer: (layerId: string) => void;
   onToggleLayerVisible: (layerId: string) => void;
   onToggleLayerLocked: (layerId: string) => void;
   onLayerOpacityChange: (layerId: string, opacity: number) => void;
   onSelectTool: (toolId: string) => void;
+  onHueSaturationChange: (values: HueSaturationValues) => void;
+  onVibranceChange: (values: VibranceValues) => void;
+  onSharpenChange: (values: SharpenValues) => void;
+  onSelectionSettingsChange: (settings: StudioSelectionSettings) => void;
+  onDeselect: () => void;
+  onSelectSubject: () => void;
+  onCropToSelection: () => void;
+  onDeleteSelection: () => void;
+  onDeletePastedLayer?: () => void;
+  onInvertSelection: () => void;
+  onCopySelection: () => void;
+  onPaste: () => void;
 }) {
   const splitRef = useRef<HTMLDivElement>(null);
-  const [toolsPanelRatio, setToolsPanelRatio] = useState(0.55);
 
   const setToolsPanelRatioFromPointer = useCallback(
     (containerHeight: number, pointerY: number) => {
-      setToolsPanelRatio(clampToolsPanelRatio(containerHeight, pointerY));
+      onToolsPanelRatioChange(clampToolsPanelRatio(containerHeight, pointerY));
     },
-    []
+    [onToolsPanelRatioChange]
   );
 
   if (!open) return null;
+
+  const deletePastedLayer = isMovableLayer(layers, activeLayerId);
 
   return (
     <aside className="flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden bg-background">
@@ -78,14 +143,64 @@ export function StudioRightPanel({
               Properties
             </div>
             <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-2">
-              <StudioLayersPanel
+              <StudioAdjustmentProperties
+                toolId={adjustmentToolId}
+                hueSaturation={hueSaturation}
+                vibrance={vibrance}
+                sharpen={sharpen}
+                disabled={layerLocked}
+                onHueSaturationChange={onHueSaturationChange}
+                onVibranceChange={onVibranceChange}
+                onSharpenChange={onSharpenChange}
+              />
+              <StudioSelectionProperties
+                toolId={selectionToolId}
+                settings={selectionSettings}
+                mask={selectionMask}
+                disabled={layerLocked}
+                busy={selectionBusy}
+                onSettingsChange={onSelectionSettingsChange}
+                onDeselect={onDeselect}
+                onSelectSubject={onSelectSubject}
+              />
+              <div className={selectionToolId ? "mt-2" : undefined}>
+                <StudioSelectionActions
+                  mask={selectionMask}
+                  disabled={layerLocked}
+                  busy={selectionBusy}
+                  actionError={selectionActionError}
+                  deletePastedLayer={deletePastedLayer}
+                  onCropToSelection={onCropToSelection}
+                  onDeleteSelection={onDeleteSelection}
+                  onInvertSelection={onInvertSelection}
+                  onCopySelection={onCopySelection}
+                  onPaste={onPaste}
+                  onDeselect={onDeselect}
+                />
+              </div>
+              <div
+                className={
+                  adjustmentToolId ||
+                  selectionToolId ||
+                  hasSelection(selectionMask)
+                    ? "mt-2"
+                    : undefined
+                }
+              >
+                <StudioLayersPanel
                 layers={layers}
                 activeLayerId={activeLayerId}
                 onSelectLayer={onSelectLayer}
                 onToggleVisible={onToggleLayerVisible}
                 onToggleLocked={onToggleLayerLocked}
                 onOpacityChange={onLayerOpacityChange}
+                onDeleteLayer={
+                  onDeletePastedLayer
+                    ? () => onDeletePastedLayer()
+                    : undefined
+                }
               />
+              </div>
             </div>
           </div>
         </div>

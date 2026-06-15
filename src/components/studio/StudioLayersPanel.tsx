@@ -1,7 +1,9 @@
 "use client";
 
-import { Eye, EyeOff, Lock, LockOpen } from "lucide-react";
+import { Eye, EyeOff, Lock, LockOpen, Trash2 } from "lucide-react";
 import type { StudioLayer } from "@/lib/studioLayerModel";
+import { isMovableLayer } from "@/lib/studioLayerModel";
+import { WireButton } from "@/components/ui/wire-button";
 import { cn } from "@/lib/utils";
 
 function layerKindLabel(kind: StudioLayer["kind"]): string {
@@ -22,6 +24,7 @@ export function StudioLayersPanel({
   onToggleVisible,
   onToggleLocked,
   onOpacityChange,
+  onDeleteLayer,
 }: {
   layers: StudioLayer[];
   activeLayerId: string | null;
@@ -29,8 +32,10 @@ export function StudioLayersPanel({
   onToggleVisible: (layerId: string) => void;
   onToggleLocked: (layerId: string) => void;
   onOpacityChange: (layerId: string, opacity: number) => void;
+  onDeleteLayer?: (layerId: string) => void;
 }) {
   const activeLayer = layers.find((layer) => layer.id === activeLayerId);
+  const activeLayerDeletable = isMovableLayer(layers, activeLayerId);
 
   if (layers.length === 0) {
     return (
@@ -62,7 +67,10 @@ export function StudioLayersPanel({
                   <button
                     type="button"
                     aria-label={layer.visible ? "Hide layer" : "Show layer"}
-                    onClick={() => onToggleVisible(layer.id)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleVisible(layer.id);
+                    }}
                     className="flex size-6 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
                   >
                     {layer.visible ? (
@@ -74,7 +82,10 @@ export function StudioLayersPanel({
                   <button
                     type="button"
                     aria-label={layer.locked ? "Unlock layer" : "Lock layer"}
-                    onClick={() => onToggleLocked(layer.id)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleLocked(layer.id);
+                    }}
                     className="flex size-6 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
                   >
                     {layer.locked ? (
@@ -131,6 +142,16 @@ export function StudioLayersPanel({
               ? "Layer is locked."
               : `Kind: ${layerKindLabel(activeLayer.kind)}`}
           </p>
+          {activeLayerDeletable && onDeleteLayer ? (
+            <WireButton
+              className="h-7 w-full px-2 text-[10px]"
+              disabled={activeLayer.locked}
+              onClick={() => onDeleteLayer(activeLayer.id)}
+            >
+              <Trash2 className="mr-1 inline size-3" aria-hidden />
+              Delete layer
+            </WireButton>
+          ) : null}
         </div>
       ) : null}
     </div>

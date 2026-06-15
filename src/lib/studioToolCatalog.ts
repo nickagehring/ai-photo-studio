@@ -18,24 +18,48 @@ export const STUDIO_TOOL_GROUPS: StudioToolGroup[] = [
     label: "Image",
     tools: [
       { id: "crop", label: "Crop", description: "Trim and recompose the canvas" },
-      { id: "straighten", label: "Straighten", description: "Fix horizon and rotation" },
-      { id: "levels", label: "Levels", description: "Black point, white point, midtones" },
-      { id: "curves", label: "Curves", description: "Precise tonal control" },
-      { id: "hue-saturation", label: "Hue / Saturation", description: "Shift color and intensity" },
-      { id: "vibrance", label: "Vibrance", description: "Boost muted colors carefully" },
-      { id: "sharpen", label: "Sharpen", description: "Add final crispness" },
+      {
+        id: "adjustments",
+        label: "Adjustments",
+        description: "Hue, saturation, vibrance, and sharpen",
+      },
+      {
+        id: "move-layer",
+        label: "Transform",
+        description: "Move, resize, and rotate pasted layers",
+      },
     ],
   },
   {
     id: "selection",
     label: "Select",
     tools: [
-      { id: "select-subject", label: "Select Subject", description: "Isolate the main subject" },
-      { id: "quick-selection", label: "Quick Selection", description: "Paint a selection by edge" },
-      { id: "magic-wand", label: "Magic Wand", description: "Select similar colors" },
-      { id: "lasso", label: "Lasso", description: "Freehand selection" },
-      { id: "rect-select", label: "Rectangle Select", description: "Box selection" },
-      { id: "ellipse-select", label: "Ellipse Select", description: "Oval selection" },
+      {
+        id: "rect-select",
+        label: "Rectangular Marquee",
+        description: "Drag a rectangular selection",
+      },
+      {
+        id: "ellipse-select",
+        label: "Elliptical Marquee",
+        description: "Drag an elliptical selection",
+      },
+      { id: "lasso", label: "Lasso", description: "Draw a freehand selection" },
+      {
+        id: "magic-wand",
+        label: "Magic Wand",
+        description: "Select similarly colored areas",
+      },
+      {
+        id: "quick-selection",
+        label: "Quick Selection",
+        description: "Paint to expand a selection",
+      },
+      {
+        id: "select-subject",
+        label: "Subject Select",
+        description: "Select the main subject",
+      },
     ],
   },
   {

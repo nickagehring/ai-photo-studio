@@ -30,6 +30,9 @@ type UseStudioImageZoomOptions = {
   wheelRootRef?: RefObject<HTMLDivElement | null>;
   mountKey?: string | null;
   devicePixelRatio?: number;
+  /** When false, wheel zoom/pan is disabled (e.g. during crop). */
+  interactionEnabled?: boolean;
+  initialZoom?: number;
 };
 
 function wheelDeltaPixels(e: WheelEvent): number {
@@ -71,8 +74,16 @@ export function useStudioImageZoom(
   worldSize: { width: number; height: number },
   options: UseStudioImageZoomOptions = {}
 ) {
-  const { wheelRootRef, mountKey, devicePixelRatio = 1 } = options;
-  const [zoom, setZoom] = useState(STUDIO_IMAGE_ZOOM_DEFAULT);
+  const {
+    wheelRootRef,
+    mountKey,
+    devicePixelRatio = 1,
+    interactionEnabled = true,
+    initialZoom,
+  } = options;
+  const [zoom, setZoom] = useState(() =>
+    clampStudioImageZoom(initialZoom ?? STUDIO_IMAGE_ZOOM_DEFAULT)
+  );
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
   const wheelDeltaAccumRef = useRef(0);
   const wheelAnchorRef = useRef<{ anchorX: number; anchorY: number } | null>(
@@ -170,6 +181,7 @@ export function useStudioImageZoom(
 
   const handleWheelZoom = useCallback(
     (e: WheelEvent) => {
+      if (!interactionEnabled) return;
       if (isEditableWheelTarget(e.target)) return;
 
       const vp = viewportRef.current;
@@ -219,11 +231,11 @@ export function useStudioImageZoom(
         );
       }
     },
-    [processWheelZoom, viewportRef]
+    [interactionEnabled, processWheelZoom, viewportRef]
   );
 
   useEffect(() => {
-    if (!mountKey || viewportSize.width === 0) return;
+    if (!interactionEnabled || !mountKey || viewportSize.width === 0) return;
 
     let disposed = false;
     let cleanup: (() => void) | undefined;
@@ -252,6 +264,7 @@ export function useStudioImageZoom(
       cleanup?.();
     };
   }, [
+    interactionEnabled,
     viewportRef,
     wheelRootRef,
     handleWheelZoom,
