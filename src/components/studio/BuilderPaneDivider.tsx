@@ -6,9 +6,12 @@ import { cn } from "@/lib/utils";
 
 export function BuilderPaneDivider({
   onResize,
+  onReset,
   className,
 }: {
   onResize: (deltaPx: number) => void;
+  /** Double-click restores an even split. */
+  onReset?: () => void;
   className?: string;
 }) {
   const dragging = useRef(false);
@@ -47,8 +50,16 @@ export function BuilderPaneDivider({
       aria-orientation="vertical"
       aria-label="Resize panels"
       onPointerDown={onPointerDown}
-      className={cn(splitHandleClassName("vertical"), className)}
-      title="Drag to resize"
+      onDoubleClick={(e) => {
+        e.preventDefault();
+        onReset?.();
+      }}
+      className={cn(
+        splitHandleClassName("vertical"),
+        "relative before:absolute before:inset-y-0 before:-left-1 before:-right-1 before:content-['']",
+        className
+      )}
+      title="Drag to resize · double-click for 50/50"
     />
   );
 }

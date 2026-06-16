@@ -229,7 +229,10 @@ export function parseStudioWorkspaceSnapshot(
         typeof paneWidthsRaw.image === "number" ? paneWidthsRaw.image : undefined,
     },
     dualPaneShare:
-      typeof chromeRaw.dualPaneShare === "number" ? chromeRaw.dualPaneShare : null,
+      typeof chromeRaw.dualPaneShare === "number" &&
+      Number.isFinite(chromeRaw.dualPaneShare)
+        ? Math.min(0.85, Math.max(0.15, chromeRaw.dualPaneShare))
+        : null,
     toolsPanelRatio:
       typeof chromeRaw.toolsPanelRatio === "number" &&
       chromeRaw.toolsPanelRatio >= 0 &&

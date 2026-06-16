@@ -106,7 +106,14 @@ import {
   type StudioImageViewState,
   type StudioWorkspaceSnapshot,
 } from "@/lib/studioPersistence";
-import { SPLIT_HANDLE_PX } from "@/lib/splitPane";
+import {
+  SPLIT_HANDLE_PX,
+  STUDIO_CENTER_PANE_MIN_PX,
+  clampStudioDualPaneShare,
+  studioCenterPaneBudget,
+  studioDualPaneWidthsFromShare,
+  type StudioCenterPaneId,
+} from "@/lib/splitPane";
 import {
   STUDIO_PANE_ACTIVE_CLASS,
   STUDIO_PANE_INACTIVE_CLASS,
@@ -114,25 +121,19 @@ import {
 import { cn } from "@/lib/utils";
 
 const STUDIO_PANE_ORDER = ["ai", "image"] as const;
-type StudioPaneId = (typeof STUDIO_PANE_ORDER)[number];
+type StudioPaneId = StudioCenterPaneId;
 
 const PANE_LABELS: Record<StudioPaneId, string> = {
   ai: "AI",
   image: "Image",
 };
 
-const PANE_MIN_PX: Record<StudioPaneId, number> = {
-  ai: 28,
-  image: 48,
-};
-
 function paneMinPx(id: StudioPaneId): number {
-  return PANE_MIN_PX[id];
+  return STUDIO_CENTER_PANE_MIN_PX[id];
 }
 
 function paneBudget(rowWidth: number, visibleCount: number): number {
-  const dividers = Math.max(0, visibleCount - 1) * SPLIT_HANDLE_PX;
-  return Math.max(0, rowWidth - dividers);
+  return studioCenterPaneBudget(rowWidth, visibleCount);
 }
 
 /** Split available row width evenly — 50/50 when both AI and Image are open. */
@@ -160,15 +161,8 @@ function dualPaneWidthsFromShare(
   rowWidth: number,
   aiShare: number
 ): Partial<Record<StudioPaneId, number>> {
-  const budget = paneBudget(rowWidth, 2);
-  const aiMin = paneMinPx("ai");
-  const imageMin = paneMinPx("image");
-  const clampedShare = Math.min(
-    (budget - imageMin) / budget,
-    Math.max(aiMin / budget, aiShare)
-  );
-  const ai = Math.round(budget * clampedShare);
-  return { ai, image: budget - ai };
+  const { ai, image } = studioDualPaneWidthsFromShare(rowWidth, aiShare);
+  return { ai, image };
 }
 
 function fitPaneWidthsToRow(
@@ -359,9 +353,12 @@ export function StudioWorkspace() {
         setImagesOpen(snapshot.chrome.imagesOpen);
         setToolsOpen(snapshot.chrome.toolsOpen);
         setOpen(snapshot.chrome.panesOpen);
-        setPaneWidths(snapshot.chrome.paneWidths);
+        setPaneWidths({});
         setToolsPanelRatio(snapshot.chrome.toolsPanelRatio);
-        dualPaneShareRef.current = snapshot.chrome.dualPaneShare;
+        dualPaneShareRef.current =
+          snapshot.chrome.dualPaneShare != null
+            ? snapshot.chrome.dualPaneShare
+            : null;
       }
       setPersistenceReady(true);
     });
@@ -478,22 +475,35 @@ export function StudioWorkspace() {
       const budget = paneBudget(rowWidth, 2);
       const ai = widths.ai;
       if (budget <= 0 || ai == null) return;
-      dualPaneShareRef.current = ai / budget;
+      dualPaneShareRef.current = clampStudioDualPaneShare(rowWidth, ai / budget);
     },
     [rowWidth]
   );
 
+  const resetDualPaneSplit = useCallback(() => {
+    dualPaneShareRef.current = 0.5;
+    if (rowWidth <= 0 || visibleKey !== DUAL_PANE_VISIBLE_KEY) return;
+    setPaneWidths(equalPaneWidths(visible, rowWidth));
+  }, [rowWidth, visible, visibleKey]);
+
   useEffect(() => {
     if (rowWidth <= 0 || visible.length === 0) return;
-    setPaneWidths((prev) => {
-      if (visibleKey === DUAL_PANE_VISIBLE_KEY && dualPaneShareRef.current != null) {
-        const restored = dualPaneWidthsFromShare(rowWidth, dualPaneShareRef.current);
-        return fitPaneWidthsToRow(visible, restored, rowWidth);
-      }
+    setPaneWidths(() => {
       if (visibleKey === DUAL_PANE_VISIBLE_KEY) {
-        return equalPaneWidths(visible, rowWidth);
+        const share = dualPaneShareRef.current ?? 0.5;
+        const clamped = clampStudioDualPaneShare(rowWidth, share);
+        dualPaneShareRef.current = clamped;
+        return fitPaneWidthsToRow(
+          visible,
+          dualPaneWidthsFromShare(rowWidth, clamped),
+          rowWidth
+        );
       }
-      return fitPaneWidthsToRow(visible, prev, rowWidth);
+      return fitPaneWidthsToRow(
+        visible,
+        equalPaneWidths(visible, rowWidth),
+        rowWidth
+      );
     });
   }, [visibleKey, rowWidth, visible]);
 
@@ -545,11 +555,12 @@ export function StudioWorkspace() {
     paneWidths[id] ?? equalPaneWidths(visible, rowWidth)[id] ?? paneMinPx(id);
 
   const paneStyle = (id: StudioPaneId): React.CSSProperties => {
-    const w = widthFor(id);
     const min = paneMinPx(id);
+    const w = widthFor(id);
+    const totalFlex = visible.reduce((sum, paneId) => sum + widthFor(paneId), 0);
+    const grow = totalFlex > 0 ? w / totalFlex : 1 / Math.max(1, visible.length);
     return {
-      flex: `0 0 ${w}px`,
-      width: w,
+      flex: `${grow} 1 ${min}px`,
       minWidth: min,
       overflow: "hidden",
     };
@@ -1890,6 +1901,13 @@ export function StudioWorkspace() {
                   <BuilderPaneDivider
                     onResize={(delta) =>
                       resizeAdjacent(id, visible[index + 1]!, delta)
+                    }
+                    onReset={
+                      visibleKey === DUAL_PANE_VISIBLE_KEY &&
+                      id === "ai" &&
+                      visible[index + 1] === "image"
+                        ? resetDualPaneSplit
+                        : undefined
                     }
                   />
                 ) : null}
